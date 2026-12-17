@@ -48,7 +48,8 @@
 #define MB_REG_WRITABLE  2 /* registers 0 and 1 */
 #define MB_BITS          16
 
-#define MB_IO_BOARD_VERSION 0x0101 /* 1.01 (2026-12-05): OUT13 / OUT15 = TX / RX activity */
+#define MB_IO_BOARD_VERSION 0x0102 /* 1.01 (2026-12-05): OUT13 / OUT15 = TX / RX activity;
+                                     1.02 (2026-12-05): the reception cannot stop for good (modbus.c) */
 
 typedef struct {
     uint8_t id;                          /*!< Slave address, 1..247 */

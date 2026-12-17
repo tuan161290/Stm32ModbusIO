@@ -4,7 +4,8 @@
  *
  * A frame ends when the line goes idle (USART IDLE flag, HAL_UARTEx_ReceiveToIdle_IT): at
  * 115200 baud the reply starts about 0.1 ms after the last byte of the request instead of
- * waiting for a timer tick.
+ * waiting for a timer tick. Replies go out through the registers (not HAL_UART_Transmit()), and the
+ * main loop starts the reception again if it ever stopped (modbus.c, rx_check(); 2026-12-05).
  *
  * OUT13 and OUT15 show the serial line (user, 2026-12-05): OUT13 blinks while the board sends (TX),
  * OUT15 while it receives (RX, valid or not), 10 times a second with the master running. They are not

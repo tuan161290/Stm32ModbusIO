@@ -18,6 +18,7 @@ static volatile uint8_t s_frame_ready;
 static uint8_t s_tx[MB_FRAME_MAX];
 static uint32_t s_last_valid; /* HAL_GetTick() of the last valid request */
 static uint8_t s_wdt_armed;   /* outputs not yet switched off by the watchdog since that request */
+volatile uint32_t s_rx_restarts; /* times rx_check() found the reception stopped (read it with the ST-LINK) */
 
 /* Serial activity on two outputs (modbus.h): a blink per LED_MS while bytes pass, because a frame
  * lasts 1 to 3 ms and the master sends one every 10 ms: the pin level itself would only glow. */
@@ -90,6 +91,41 @@ static void rx_start(void)
     (void)HAL_UARTEx_ReceiveToIdle_IT(s_huart, s_rx, sizeof(s_rx));
 }
 
+/*
+ * The reception must always run. On 2026-12-05 the board stopped answering until it was powered off and
+ * on: HAL_UART_Transmit() with a timeout stops the reception for good when the timeout strikes
+ * (UART_WaitOnFlagUntilTimeout() clears RXNEIE and EIE and sets RxState READY, and no callback starts
+ * it again), while the main loop keeps the IWDG fed. tx() no longer uses it; this catches that and any
+ * other way the reception could stop. With interrupts off, so that the USART interrupt cannot change
+ * the state halfway through.
+ */
+static void rx_check(void)
+{
+    __disable_irq();
+    const uint32_t cr1 = s_huart->Instance->CR1;
+    if (s_huart->RxState != HAL_UART_STATE_BUSY_RX || s_huart->ReceptionType != HAL_UART_RECEPTION_TOIDLE ||
+        !(cr1 & USART_CR1_RXNEIE) || !(cr1 & USART_CR1_IDLEIE)) {
+        (void)HAL_UART_AbortReceive(s_huart);
+        rx_start();
+        s_rx_restarts++;
+    }
+    __enable_irq();
+}
+
+/* Blocking, through the registers: unlike HAL_UART_Transmit() it does not touch the reception. A USART
+ * that never sends would hold the main loop, and then the IWDG resets the board. */
+static void tx(const uint8_t *p, int n)
+{
+    USART_TypeDef *u = s_huart->Instance;
+    for (int i = 0; i < n; i++) {
+        while (!(u->SR & USART_SR_TXE)) {
+        }
+        u->DR = p[i];
+    }
+    while (!(u->SR & USART_SR_TC)) { /* the last byte is out (RS485: release DE here) */
+    }
+}
+
 void Modbus_Init(UART_HandleTypeDef *huart, uint8_t slave_id)
 {
     s_huart = huart;
@@ -114,10 +150,11 @@ void Modbus_Process(void)
         }
         if (n > 0) {
             /* RS485: set the transceiver's DE pin here and clear it after the transmission. */
-            (void)HAL_UART_Transmit(s_huart, s_tx, (uint16_t)n, 20);
+            tx(s_tx, n);
             s_led_tx.act = 1;
         }
     }
+    rx_check();
     if (led_step(&s_led_tx, HAL_GetTick())) {
         OUT13(s_led_tx.on);
     }
